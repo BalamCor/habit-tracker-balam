@@ -28,6 +28,8 @@
 <body>
 
     <main class="dashboard-container">
+        <!-- Pestaña Hábitos (lo de siempre) -->
+        <div id="view-habits">
         <header class="dash-header">
             <div class="header-top">
                 <div class="header-title-group">
@@ -91,7 +93,45 @@
                 </div>
             </div>
         </section>
+        </div>
+
+        <!-- Pestaña Pendientes: se quedan hasta que los cumples (se guardan junto con tus ajustes, sin tocar la hoja) -->
+        <div id="view-todos" class="hidden">
+            <header class="dash-header">
+                <div class="header-top">
+                    <div class="header-title-group">
+                        <h1>Pendientes 📝</h1>
+                        <div class="kpi-mini-row"><span id="todo-kpi-open">0 por hacer</span><span class="separator-dot">•</span><span id="todo-kpi-week">0 esta semana</span></div>
+                    </div>
+                </div>
+            </header>
+
+            <section class="dash-section">
+                <form id="todo-form" class="todo-form" autocomplete="off">
+                    <input type="text" id="todo-input" maxlength="200" placeholder="Nuevo pendiente…" enterkeyhint="done">
+                    <button type="submit" class="btn-icon todo-add" aria-label="Agregar"><i class="material-icons-round">add</i></button>
+                </form>
+                <div id="todo-list"></div>
+                <div id="todo-empty" class="todo-empty hidden">Sin pendientes. ¡Todo al día! 🎉</div>
+                <div id="todo-done-section" class="completed-section hidden">
+                    <div id="todo-done-header" class="time-section-header collapsed"><h4 id="todo-done-title">✅ Completados</h4><i class="material-icons-round section-arrow">expand_more</i></div>
+                    <div id="todo-done-list" class="section-content collapsed"></div>
+                </div>
+            </section>
+
+            <section class="dash-section stats-section">
+                <div class="chart-card full-width">
+                    <h3>Completados por semana</h3>
+                    <div class="chart-container"><canvas id="chart-todos"></canvas></div>
+                </div>
+            </section>
+        </div>
     </main>
+
+    <nav class="tab-bar" aria-label="Secciones">
+        <button class="tab-btn active" data-tab="habits"><i class="material-icons-round">repeat</i><span>Hábitos</span></button>
+        <button class="tab-btn" data-tab="todos"><i class="material-icons-round">checklist</i><span>Pendientes</span><span id="todo-badge" class="tab-badge hidden">0</span></button>
+    </nav>
 
     <div id="settings-modal" class="modal hidden">
         <div class="modal-content">
@@ -271,7 +311,7 @@
     </div>
 
     <script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.6.0/dist/confetti.browser.min.js"></script>
-    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.1/dist/chart.umd.min.js"></script>
     <script src="renderer.js"></script>
 </body>
 </html>

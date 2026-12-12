@@ -382,7 +382,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 document.querySelector('.dash-header').classList.toggle('is-past-mode', !isToday);
                 if(progressLabel) progressLabel.innerText = isToday ? "Progreso Diario" : "Histórico";
             }
-            determineInitialOpenSections(); renderHabitList(); updateProgressUI(); renderKPIs(); renderHeatmap(); renderCharts();
+            determineInitialOpenSections(); renderHabitList(); updateProgressUI(); renderKPIs(); renderTodos(); renderHeatmap(); renderCharts();
         }
 
         function determineInitialOpenSections() { openSections.clear(); const h=new Date().getHours(); openSections.add('anytime'); if(h>=5&&h<12)openSections.add('morning'); else if(h>=12&&h<19)openSections.add('afternoon'); else openSections.add('night'); }
@@ -602,5 +602,192 @@ document.addEventListener('DOMContentLoaded', () => {
             if(streakDisplay)streakDisplay.innerText=`🔥 ${s} días`; 
             if(totalDaysDisplay)totalDaysDisplay.innerText=`${t} reg.`; 
         }
+
+        // ==========================================
+        // PENDIENTES (TO-DOS)
+        // Se quedan hasta que los cumples, sin importar el día. Viajan dentro de tus ajustes (currentSettings.todos):
+        // el Apps Script guarda los ajustes completos en la celda B2 de "Configuracion", así que la hoja no cambia.
+        // ==========================================
+        const MAX_DONE_TODOS = 300; // completados que se guardan (una celda de Sheets aguanta ~50,000 letras)
+        const todoForm = document.getElementById('todo-form');
+        const todoInput = document.getElementById('todo-input');
+        const todoListEl = document.getElementById('todo-list');
+        const todoEmpty = document.getElementById('todo-empty');
+        const todoDoneSection = document.getElementById('todo-done-section');
+        const todoDoneHeader = document.getElementById('todo-done-header');
+        const todoDoneList = document.getElementById('todo-done-list');
+        const todoDoneTitle = document.getElementById('todo-done-title');
+        const todoBadge = document.getElementById('todo-badge');
+        const todoKpiOpen = document.getElementById('todo-kpi-open');
+        const todoKpiWeek = document.getElementById('todo-kpi-week');
+        let todoSaveTimer = null; let todosChart = null; let undoBox = null; let undoTimer = null; let doneOpen = false;
+
+        function getTodos() { if (!Array.isArray(currentSettings.todos)) currentSettings.todos = []; return currentSettings.todos; }
+        // Varios cambios seguidos (tachar, mover) se juntan en un solo envío
+        function saveTodos() { clearTimeout(todoSaveTimer); todoSaveTimer = setTimeout(() => cloudAPI.saveSettings(currentSettings), 600); }
+        function shortDate(iso) { return new Date(iso + 'T00:00').toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }); }
+        function pendingTodos() { return getTodos().filter(t => !t.done); }
+        function doneTodos() { return getTodos().filter(t => t.done).sort((a, b) => (b.doneOn || '').localeCompare(a.doneOn || '')); }
+
+        if (todoForm) todoForm.onsubmit = (e) => {
+            e.preventDefault();
+            const text = todoInput.value.trim();
+            if (!text) return;
+            getTodos().unshift({ id: 't' + Date.now().toString(36), text, created: getLocalISODate(), done: false, doneOn: null });
+            todoInput.value = '';
+            renderTodos(); saveTodos();
+        };
+        if (todoDoneHeader) todoDoneHeader.onclick = () => { doneOpen = !doneOpen; renderTodos(); };
+
+        function toggleTodo(id, card) {
+            const t = getTodos().find(x => x.id === id); if (!t) return;
+            const finish = () => {
+                t.done = !t.done; t.doneOn = t.done ? getLocalISODate() : null;
+                if (!t.done) { const all = getTodos(); all.splice(all.indexOf(t), 1); all.unshift(t); } // regresa arriba
+                // Sólo se guardan los MAX_DONE_TODOS completados más recientes
+                const done = doneTodos();
+                if (done.length > MAX_DONE_TODOS) { const keep = new Set(done.slice(0, MAX_DONE_TODOS)); currentSettings.todos = getTodos().filter(x => !x.done || keep.has(x)); }
+                renderTodos(); saveTodos();
+            };
+            if (!t.done && card) {
+                const c = card.querySelector('.check-circle'); if (c) c.classList.add('pop-anim');
+                card.classList.add('done'); card.classList.add('animating-out');
+                if (typeof confetti === 'function' && pendingTodos().length === 1) confetti({ particleCount: 80, spread: 70, origin: { y: 0.7 } });
+                setTimeout(finish, 280);
+            } else finish();
+        }
+
+        function deleteTodo(id) {
+            const all = getTodos(); const i = all.findIndex(x => x.id === id); if (i === -1) return;
+            const [removed] = all.splice(i, 1);
+            renderTodos(); saveTodos();
+            // Deshacer por 5 segundos, sin preguntar "¿estás seguro?"
+            if (undoBox) undoBox.remove(); clearTimeout(undoTimer);
+            undoBox = document.createElement('div'); undoBox.className = 'todo-undo';
+            const msg = document.createElement('span'); msg.textContent = 'Pendiente borrado';
+            const btn = document.createElement('button'); btn.textContent = 'Deshacer';
+            btn.onclick = () => { getTodos().splice(Math.min(i, getTodos().length), 0, removed); undoBox.remove(); undoBox = null; renderTodos(); saveTodos(); };
+            undoBox.append(msg, btn); document.body.appendChild(undoBox);
+            undoTimer = setTimeout(() => { if (undoBox) { undoBox.remove(); undoBox = null; } }, 5000);
+        }
+
+        // Tocar el texto lo edita en su lugar; Enter o tocar fuera guarda (vacío = se queda como estaba)
+        function editTodo(t, el) {
+            if (el.isContentEditable) return;
+            el.contentEditable = 'true'; el.focus();
+            const range = document.createRange(); range.selectNodeContents(el); range.collapse(false);
+            const sel = window.getSelection(); sel.removeAllRanges(); sel.addRange(range);
+            const done = () => {
+                el.contentEditable = 'false';
+                const text = el.textContent.replace(/\s+/g, ' ').trim().slice(0, 200);
+                if (text && text !== t.text) { t.text = text; saveTodos(); }
+                el.textContent = t.text;
+            };
+            el.onblur = done;
+            el.onkeydown = (e) => { if (e.key === 'Enter') { e.preventDefault(); el.blur(); } if (e.key === 'Escape') { el.textContent = t.text; el.blur(); } };
+        }
+
+        function createTodoCard(t) {
+            const card = document.createElement('div'); card.className = `habit-card todo-card ${t.done ? 'done' : ''}`; card.dataset.id = t.id;
+            if (!t.done) {
+                const handle = document.createElement('span'); handle.className = 'todo-handle'; handle.innerHTML = '<i class="material-icons-round">drag_indicator</i>';
+                handle.onpointerdown = (e) => startTodoDrag(e, card);
+                card.appendChild(handle);
+            }
+            const circle = document.createElement('div'); circle.className = 'check-circle'; circle.innerHTML = '<i class="material-icons-round">check</i>';
+            circle.onclick = () => toggleTodo(t.id, card);
+            const text = document.createElement('span'); text.className = 'todo-text'; text.textContent = t.text;
+            if (!t.done) text.onclick = () => editTodo(t, text);
+            card.append(circle, text);
+            if (t.done && t.doneOn) { const d = document.createElement('span'); d.className = 'todo-date'; d.textContent = `✓ ${shortDate(t.doneOn)}`; card.appendChild(d); }
+            const del = document.createElement('button'); del.className = 'todo-delete'; del.setAttribute('aria-label', 'Borrar'); del.innerHTML = '<i class="material-icons-round" style="font-size:18px">close</i>';
+            del.onclick = () => deleteTodo(t.id);
+            card.appendChild(del);
+            return card;
+        }
+
+        // Arrastrar desde ⋮⋮ para cambiar el orden (con el dedo o el mouse)
+        function startTodoDrag(e, card) {
+            e.preventDefault();
+            const cards = [...todoListEl.querySelectorAll('.todo-card')];
+            const from = cards.indexOf(card); if (from === -1) return;
+            const step = card.getBoundingClientRect().height + 8; // alto + margen
+            const startY = e.clientY; let to = from;
+            card.classList.add('dragging'); cards.forEach(c => { if (c !== card) c.classList.add('shifting'); });
+            const move = (ev) => {
+                const dy = ev.clientY - startY;
+                card.style.transform = `translateY(${dy}px)`;
+                to = Math.max(0, Math.min(cards.length - 1, from + Math.round(dy / step)));
+                cards.forEach((c, i) => {
+                    if (c === card) return;
+                    let shift = 0;
+                    if (from < to && i > from && i <= to) shift = -step;
+                    if (from > to && i < from && i >= to) shift = step;
+                    c.style.transform = shift ? `translateY(${shift}px)` : '';
+                });
+            };
+            const up = () => {
+                window.removeEventListener('pointermove', move); window.removeEventListener('pointerup', up); window.removeEventListener('pointercancel', up);
+                if (to !== from) {
+                    const pending = pendingTodos(); const [moved] = pending.splice(from, 1); pending.splice(to, 0, moved);
+                    currentSettings.todos = [...pending, ...getTodos().filter(t => t.done)];
+                    saveTodos();
+                }
+                renderTodos();
+            };
+            window.addEventListener('pointermove', move); window.addEventListener('pointerup', up); window.addEventListener('pointercancel', up);
+        }
+
+        function renderTodos() {
+            if (!todoListEl) return;
+            const pending = pendingTodos(); const done = doneTodos();
+            todoListEl.innerHTML = ''; pending.forEach(t => todoListEl.appendChild(createTodoCard(t)));
+            todoEmpty.classList.toggle('hidden', pending.length > 0 || !isDataLoaded);
+            todoDoneSection.classList.toggle('hidden', done.length === 0);
+            todoDoneTitle.textContent = `✅ Completados (${done.length})`;
+            todoDoneHeader.classList.toggle('collapsed', !doneOpen); todoDoneList.classList.toggle('collapsed', !doneOpen);
+            todoDoneList.innerHTML = ''; if (doneOpen) done.forEach(t => todoDoneList.appendChild(createTodoCard(t)));
+            // KPIs y el número en la pestaña
+            const weekAgo = new Date(); weekAgo.setDate(weekAgo.getDate() - 6);
+            const weekIso = weekAgo.getFullYear() + '-' + String(weekAgo.getMonth() + 1).padStart(2, '0') + '-' + String(weekAgo.getDate()).padStart(2, '0');
+            const thisWeek = done.filter(t => t.doneOn >= weekIso).length;
+            todoKpiOpen.textContent = `${pending.length} por hacer`;
+            todoKpiWeek.textContent = `${thisWeek} en 7 días`;
+            todoBadge.textContent = pending.length; todoBadge.classList.toggle('hidden', pending.length === 0);
+            if (!document.getElementById('view-todos').classList.contains('hidden')) renderTodosChart();
+        }
+
+        // Completados por semana (las últimas 8, de lunes a domingo)
+        function renderTodosChart() {
+            const canvas = document.getElementById('chart-todos'); if (!canvas || typeof Chart === 'undefined') return;
+            const monday = new Date(); monday.setHours(0, 0, 0, 0); monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
+            const labels = [], counts = [];
+            for (let w = 7; w >= 0; w--) {
+                const start = new Date(monday); start.setDate(monday.getDate() - w * 7);
+                const end = new Date(start); end.setDate(start.getDate() + 7);
+                const iso = (d) => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+                labels.push(start.toLocaleDateString('es-MX', { day: 'numeric', month: 'short' }));
+                counts.push(doneTodos().filter(t => t.doneOn >= iso(start) && t.doneOn < iso(end)).length);
+            }
+            if (todosChart) todosChart.destroy();
+            todosChart = new Chart(canvas, { type: 'bar', data: { labels, datasets: [{ data: counts, backgroundColor: '#00e676', borderRadius: 6, maxBarThickness: 28 }] },
+                options: { responsive: true, maintainAspectRatio: false, plugins: { legend: { display: false } },
+                    scales: { y: { beginAtZero: true, ticks: { precision: 0, color: '#888' }, grid: { color: '#333', borderDash: [5, 5] }, border: { display: false } },
+                        x: { ticks: { color: '#888' }, grid: { display: false }, border: { display: false } } } } });
+        }
+
+        // Pestañas: Hábitos / Pendientes (se recuerda la última)
+        const tabButtons = [...document.querySelectorAll('.tab-btn')];
+        function showTab(name) {
+            document.getElementById('view-habits').classList.toggle('hidden', name !== 'habits');
+            document.getElementById('view-todos').classList.toggle('hidden', name !== 'todos');
+            tabButtons.forEach(b => b.classList.toggle('active', b.dataset.tab === name));
+            try { localStorage.setItem('habit_tab', name); } catch (e) { /* sin almacenamiento, sólo no se recuerda */ }
+            window.scrollTo(0, 0);
+            if (name === 'todos') renderTodos(); else renderCharts();
+        }
+        tabButtons.forEach(b => { b.onclick = () => showTab(b.dataset.tab); });
+        try { if (localStorage.getItem('habit_tab') === 'todos') showTab('todos'); } catch (e) { /* nada */ }
+
     }
 });
